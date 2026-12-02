@@ -351,7 +351,15 @@
       }
     }
     if (!this.table) { this.debug.cands = []; this.prev = null; return; }
-    const R = this.roi(); this.debug.roi = R;
+    if (!this.sideT || t - this.sideT > 0.12) { this.sideT = t; this.sampleSides(rgba, t); }
+    // keep the search window stable (small outline tweaks must not reset frame differencing)
+    const want = this.roi();
+    const F = this.roiFixed;
+    if (!F || want.x0 < F.x0 || want.y0 < F.y0 || want.x1 > F.x1 || want.y1 > F.y1 ||
+        (want.x0 - F.x0) > 60 || (want.y0 - F.y0) > 60 || (F.x1 - want.x1) > 60 || (F.y1 - want.y1) > 60) {
+      this.roiFixed = { x0: Math.max(0, want.x0 - 24), y0: Math.max(0, want.y0 - 24), x1: Math.min(this.W, want.x1 + 24), y1: Math.min(this.H, want.y1 + 24) };
+    }
+    const R = this.roiFixed; this.debug.roi = R;
     const rw = R.x1 - R.x0, rh = R.y1 - R.y0;
     const g = new Uint8Array(rw * rh), white = new Uint8Array(rw * rh);
     for (let y = 0; y < rh; y++) {
@@ -410,7 +418,57 @@
     this.markHot(cands, t);
     this.debug.cands = cands;
     this.track(cands, t);
+    this.addHeat(cands);
   };
+
+  // ---------- player appearance (who stands on which side) ----------
+  const SIG_BINS = 24;
+  function colorBin(r, g, b) {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), v = mx / 255, sat = mx ? (mx - mn) / mx : 0;
+    if (sat < 0.22 || mx < 40) return Math.min(3, (v * 4) | 0); // greys: black .. white
+    let h; const d = mx - mn;
+    if (mx === r) h = ((g - b) / d + 6) % 6; else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4;
+    return 4 + ((h / 6 * 10) | 0) * 2 + (v > 0.55 ? 1 : 0); // 10 hues x 2 brightness
+  }
+  Engine.prototype.sampleSides = function (rgba, t) {
+    const T = this.table; if (!T) return;
+    const L = T.Lpx, W = this.W, H = this.H, st = 4;
+    const regs = {
+      L: [Math.max(0, T.minX - 0.4 * L), Math.min(W, T.minX + 0.22 * L)],
+      R: [Math.max(0, T.maxX - 0.22 * L), Math.min(W, T.maxX + 0.4 * L)]
+    };
+    const y0 = Math.max(0, T.minY - 0.7 * L), y1 = Math.min(H, T.maxY + 0.45 * L);
+    if (!this.sig) this.sig = { L: new Float32Array(SIG_BINS), R: new Float32Array(SIG_BINS), nL: 0, nR: 0, prev: null, t: t };
+    const S = this.sig, dt = Math.min(2, Math.max(0, t - S.t)); S.t = t;
+    const decay = Math.exp(-dt / 12);
+    const cur = {};
+    for (const side of ['L', 'R']) {
+      const [x0, x1] = regs[side], h = S[side];
+      for (let k = 0; k < SIG_BINS; k++) h[k] *= decay;
+      S['n' + side] *= decay;
+      const lum = [], pv = S.prev && S.prev[side];
+      let idx = 0;
+      for (let y = y0 | 0; y < y1; y += st) for (let x = x0 | 0; x < x1; x += st) {
+        const i = (y * W + x) * 4, r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
+        const l = (r * 77 + g * 150 + b * 29) >> 8; lum.push(l);
+        if (pv && pv.length === undefined) {}
+        if (pv && Math.abs(l - pv[idx]) > 18 && !isTableColor(r, g, b)) { h[colorBin(r, g, b)] += 1; S['n' + side] += 1; }
+        idx++;
+      }
+      cur[side] = lum;
+    }
+    S.prev = cur;
+  };
+  Engine.prototype.resetSides = function () { this.sig = null; };
+  Engine.prototype.sideSignature = function () {
+    const S = this.sig; if (!S) return null;
+    const norm = (h, n) => n > 1 ? Array.from(h, v => v / n) : null;
+    return { L: norm(S.L, S.nL), R: norm(S.R, S.nR), nL: S.nL, nR: S.nR };
+  };
+  function sigDistance(a, b) { // Hellinger distance between two histograms (0 same .. 1 different)
+    let bc = 0; for (let k = 0; k < a.length; k++) bc += Math.sqrt(Math.max(0, a[k]) * Math.max(0, b[k]));
+    return Math.sqrt(Math.max(0, 1 - bc));
+  }
 
   // ---------- noise heat map: places that keep producing candidates (reflections, clothes) ----------
   Engine.prototype.markHot = function (cands, t) {
@@ -426,7 +484,12 @@
       }
       c.hot = sum > 5;
     }
+  };
+  // heat is added after tracking, skipping the candidate that belongs to the ball itself
+  Engine.prototype.addHeat = function (cands) {
+    const cs = 8, gw = Math.ceil(this.W / cs), gh = Math.ceil(this.H / cs);
     for (const c of cands) {
+      if (c.isBall) continue;
       const gx = Math.min(gw - 1, Math.max(0, (c.x / cs) | 0)), gy = Math.min(gh - 1, Math.max(0, (c.y / cs) | 0));
       this.heat[gy * gw + gx] += 1;
     }
@@ -456,7 +519,7 @@
       const dt = t - tr.t, c = cands[i];
       const nvx = (c.x - tr.x) / dt, nvy = (c.y - tr.y) / dt;
       if (tr.hits >= 1) { tr.vx = 0.4 * tr.vx + 0.6 * nvx; tr.vy = 0.4 * tr.vy + 0.6 * nvy; } else { tr.vx = nvx; tr.vy = nvy; }
-      tr.x = c.x; tr.y = c.y; tr.t = t; tr.hits++; tr.miss = 0;
+      tr.x = c.x; tr.y = c.y; tr.t = t; tr.hits++; tr.miss = 0; tr.lastCand = c;
       tr.pts.push({ t, x: c.x, y: c.y, hot: !!c.hot }); if (c.hot) tr.hot = (tr.hot || 0) + 1;
       if (tr.pts.length > 400) tr.pts.shift();
       tr.speedSum += Math.hypot(nvx, nvy);
@@ -490,6 +553,7 @@
       const score = Math.min(tr.hits, 12) + (isCur ? 6 : 0) - jerk * 8 - hotFrac * 15;
       if (score > bs) { bs = score; ball = tr; }
     }
+    if (ball && ball.lastCand && ball.t === t) ball.lastCand.isBall = true;
     if (ball) {
       if (this.ballTrackId !== ball.id) {
         // new ball track: add its earlier points (not yet reported)
@@ -615,6 +679,35 @@
   };
   Engine.prototype.endGap = function () { return 1.1; };
 
+  // describe each shot: speed (m/s, approx), apex height above the table (m), type
+  Engine.prototype.describeShots = function (r, shotList) {
+    const T = this.table, mpp = 2.74 / T.Lpx, out = [];
+    const hits = r.events.filter(e => e.type === 'hit');
+    shotList.forEach((sh, i) => {
+      const next = hits.find(h => h.t > sh.t + 0.05);
+      const tEnd = next ? next.t : sh.t + 1.6;
+      const seg = r.pts.filter(p => p.t >= sh.t && p.t <= tEnd);
+      if (seg.length < 3) { out.push({ by: sh.by, t: sh.t, type: i === 0 ? 'serve' : 'normal', speed: null, apex: null }); return; }
+      const sp = [];
+      for (let k = 1; k < seg.length; k++) {
+        const dt = seg[k].t - seg[k - 1].t; if (dt <= 0 || dt > 0.1) continue;
+        if (seg[k].t - sh.t > 0.45) break;
+        sp.push(Math.hypot(seg[k].x - seg[k - 1].x, seg[k].y - seg[k - 1].y) / dt * mpp);
+      }
+      sp.sort((a, b) => a - b);
+      const speed = sp.length ? sp[Math.min(sp.length - 1, Math.floor(sp.length * 0.75))] : null;
+      let apex = 0; for (const p of seg) apex = Math.max(apex, (surfaceY(T, p.x) - p.y) * mpp);
+      const early = seg.filter(p => p.t - sh.t < 0.2);
+      const desc = early.length >= 2 && early[early.length - 1].y - early[0].y > 0.04 * T.Lpx; // going down steeply
+      const startH = (surfaceY(T, seg[0].x) - seg[0].y) * mpp;
+      let type = i === 0 ? 'serve' : 'normal';
+      if (i > 0 && speed && speed > 8.5 && desc && startH > 0.3) type = 'smash';
+      else if (i > 0 && apex > 0.85 && (!speed || speed < 8.5)) type = 'lob';
+      out.push({ by: sh.by, t: sh.t, type, speed: speed && +speed.toFixed(1), apex: +apex.toFixed(2) });
+    });
+    return out;
+  };
+
   Engine.prototype.endRally = function (t) {
     const r = this.rally; this.rally = null;
     this.cooldownUntil = t + 0.8;
@@ -668,9 +761,10 @@
       winner = receiver; reason = isServe ? 'serve' : (netAfter || onOwn > 0) ? 'net' : 'miss';
     }
     const shots = r.events.filter(e => e.type === 'hit').length;
-    this.onEvent({ type: 'point', t, winner, reason, shots, duration: dur, bounces: bounces.length, crossings: r.crossings, start: r.start });
+    let shotInfo = []; try { shotInfo = this.describeShots(r, shotList); } catch (e) {}
+    this.onEvent({ type: 'point', shotInfo, t, winner, reason, shots, duration: dur, bounces: bounces.length, crossings: r.crossings, start: r.start });
   };
 
-  const api = { refineCorners, colorMask, Engine, detectTable, homography, applyH, sideOf, surfaceY, tableFromCorners };
+  const api = { sigDistance, refineCorners, colorMask, Engine, detectTable, homography, applyH, sideOf, surfaceY, tableFromCorners };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PPEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

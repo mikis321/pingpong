@@ -2,150 +2,180 @@
 <html lang="pl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f1115">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ping-Pong">
 <title>Ping-Pong Licznik</title>
 <style>
+  /* Camera-first layout: the live picture fills the screen; score + controls float on glass panels. */
   :root {
-    --bg: #0f1115; --panel: #181b22; --panel2: #20242d; --text: #eef0f4; --muted: #8b93a3;
-    --accent: #4ade80; --a: #60a5fa; --b: #f59e0b; --danger: #f87171; --line: #2a2f3a;
+    --glass: rgba(12, 14, 18, .58); --glass-strong: rgba(12, 14, 18, .82); --line: rgba(255,255,255,.14);
+    --text: #f3f5f8; --muted: #a3abb9; --accent: #4ade80; --a: #60a5fa; --b: #fbbf24; --danger: #f87171;
+    --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px);
+    color-scheme: dark;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 -apple-system, system-ui, Segoe UI, Roboto, sans-serif; }
-  body { padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 16px); }
-  .wrap { max-width: 980px; margin: 0 auto; padding: 0 12px; }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 10px 0 6px; }
-  header h1 { font-size: 16px; margin: 0; letter-spacing: .3px; }
-  header .st { font-size: 12px; color: var(--muted); }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); margin-right: 6px; vertical-align: middle; }
+  html, body { margin: 0; height: 100%; background: #000; color: var(--text); font: 15px/1.35 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; overscroll-behavior: none; }
+  button { font: inherit; color: var(--text); background: var(--glass); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; cursor: pointer; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+  button:active { transform: scale(.96); }
+  button.primary { background: var(--accent); color: #052e16; border-color: transparent; font-weight: 700; }
+  button.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  #app { position: fixed; inset: 0; }
+  #video, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  #overlay { touch-action: none; }
+  .glass { background: var(--glass); border: 1px solid var(--line); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+
+  /* scoreboard: two cards in the top corners, status pill in the middle */
+  .top { position: absolute; top: calc(var(--st) + 8px); left: calc(var(--sl) + 8px); right: calc(var(--sr) + 8px); display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; pointer-events: none; }
+  .pl { pointer-events: auto; border-radius: 16px; padding: 8px 10px 8px 12px; display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .pl.right { flex-direction: row-reverse; padding: 8px 12px 8px 10px; }
+  .pl .info { display: flex; flex-direction: column; min-width: 0; }
+  .pl.right .info { align-items: flex-end; }
+  .pl .nm { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 6px; white-space: nowrap; max-width: 34vw; overflow: hidden; text-overflow: ellipsis; }
+  .pl.A .nm { color: var(--a); } .pl.B .nm { color: var(--b); }
+  .pl .adj { display: flex; gap: 6px; margin-top: 6px; }
+  .pl .adj button { padding: 3px 10px; font-size: 13px; border-radius: 9px; }
+  .pl .sc { font-size: 46px; font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; min-width: 1.2em; text-align: center; }
+  .serve { width: 9px; height: 9px; border-radius: 50%; background: #fff; display: none; box-shadow: 0 0 6px #fff; }
+  .serve.on { display: inline-block; }
+  .mid { pointer-events: auto; border-radius: 999px; padding: 6px 12px; display: flex; align-items: center; gap: 8px; font-size: 13px; white-space: nowrap; }
+  .mid .games { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
   .dot.live { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 
-  /* scoreboard */
-  .board { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch; }
-  .pl { background: var(--panel); border-radius: 14px; padding: 10px 12px; position: relative; user-select: none; }
-  .pl .nm { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .pl .sc { font-size: 56px; font-weight: 800; line-height: 1; margin-top: 4px; font-variant-numeric: tabular-nums; }
-  .pl .gm { font-size: 12px; color: var(--muted); }
-  .pl .side { font-size: 11px; color: var(--muted); }
-  .pl.A .nm { color: var(--a); } .pl.B .nm { color: var(--b); }
-  .pl.right { text-align: right; } .pl.right .nm { justify-content: flex-end; }
-  .serve { width: 10px; height: 10px; border-radius: 50%; background: #fff; display: none; }
-  .serve.on { display: inline-block; }
-  .pl .adj { position: absolute; bottom: 8px; display: flex; gap: 6px; }
-  .pl.left .adj { right: 8px; } .pl.right .adj { left: 8px; }
-  .mid { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; min-width: 64px; }
-  .mid .games { font-size: 13px; color: var(--muted); }
-  .msg { min-height: 22px; text-align: center; margin: 8px 0 4px; font-size: 14px; }
-  .msg b { color: var(--accent); }
+  /* point / info banner under the scoreboard */
+  .banner { position: absolute; left: 50%; top: calc(var(--st) + 64px); transform: translateX(-50%); max-width: min(560px, 86vw); text-align: center; border-radius: 14px; padding: 8px 14px; font-size: 15px; pointer-events: none; transition: opacity .3s; }
+  .banner b { color: var(--accent); }
+  .banner.hide { opacity: 0; }
 
-  button { font: inherit; color: var(--text); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; cursor: pointer; }
-  button:active { transform: scale(.97); }
-  button.primary { background: var(--accent); color: #062b14; border-color: transparent; font-weight: 700; }
-  button.small { padding: 4px 9px; font-size: 13px; border-radius: 8px; }
-  button.on { outline: 2px solid var(--accent); }
-  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  /* bottom toolbar */
+  .bottom { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--sb) + 10px); display: flex; gap: 6px; padding: 6px; border-radius: 18px; max-width: calc(100vw - 16px - var(--sl) - var(--sr)); overflow-x: auto; scrollbar-width: none; }
+  .bottom button { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 58px; padding: 6px 8px; font-size: 11px; background: transparent; border-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .bottom button .ic { font-size: 19px; line-height: 1.1; }
+  .bottom button.on { background: rgba(74,222,128,.16); }
+  .bottom button.lens .ic { font-size: 15px; font-weight: 800; height: 21px; display: flex; align-items: center; }
 
-  /* video */
-  .stage { position: relative; background: #000; border-radius: 14px; overflow: hidden; margin-top: 8px; aspect-ratio: 16/9; }
-  .stage video, .stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-  .stage canvas { touch-action: none; }
-  .empty { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 10px; align-items: center; justify-content: center; color: var(--muted); text-align: center; padding: 16px; }
-  .hint { position: absolute; left: 8px; right: 8px; top: 8px; background: rgba(0,0,0,.7); border-radius: 10px; padding: 8px 10px; font-size: 13px; display: none; }
-  .calbar { position: absolute; bottom: 8px; left: 8px; right: 8px; display: none; justify-content: center; gap: 8px; }
-  .controls { margin-top: 10px; }
+  /* start screen */
+  .empty { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; text-align: center; padding: 24px calc(var(--sr) + 24px) 24px calc(var(--sl) + 24px); background: radial-gradient(ellipse at center, #10261a 0%, #000 70%); }
+  .empty h1 { margin: 0; font-size: 26px; letter-spacing: .2px; }
+  .empty p { margin: 0; color: var(--muted); max-width: 420px; }
+  .empty .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
+  .empty button { padding: 12px 18px; font-size: 16px; }
 
-  section.card { background: var(--panel); border-radius: 14px; padding: 12px; margin-top: 12px; }
-  section.card h2 { font-size: 14px; margin: 0 0 8px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
-  table.stats { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  /* calibration */
+  .calhint { position: absolute; left: 50%; transform: translateX(-50%); top: calc(var(--st) + 64px); width: min(560px, 90vw); border-radius: 14px; padding: 10px 14px; font-size: 14px; text-align: center; display: none; }
+  .calbar { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--sb) + 84px); display: none; gap: 10px; }
+  .calbar button { padding: 10px 18px; font-size: 16px; }
+
+  .rot { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--sb) + 84px); border-radius: 999px; padding: 6px 14px; font-size: 13px; display: none; }
+  @media (orientation: portrait) { #app.running .rot { display: block; } }
+
+  /* stats sheet */
+  .sheet { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: flex; justify-content: flex-end; z-index: 5; }
+  .sheet .panel { width: min(460px, 100vw); height: 100%; background: var(--glass-strong); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); border-left: 1px solid var(--line); overflow-y: auto; padding: calc(var(--st) + 12px) calc(var(--sr) + 16px) calc(var(--sb) + 20px) 16px; display: flex; flex-direction: column; gap: 14px; }
+  .sheet h2 { font-size: 12px; margin: 0 0 6px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .7px; }
+  .sheet .head { display: flex; justify-content: space-between; align-items: center; }
+  .sheet .head h3 { margin: 0; font-size: 18px; }
+  .sheet .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  table.stats { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; }
   table.stats td, table.stats th { padding: 6px 4px; border-bottom: 1px solid var(--line); }
-  table.stats th { font-weight: 600; text-align: right; font-size: 13px; }
+  table.stats th { font-weight: 700; text-align: right; font-size: 13px; }
   table.stats th:first-child, table.stats td:first-child { text-align: left; color: var(--muted); }
   table.stats td { text-align: right; }
-  .hist { max-height: 260px; overflow: auto; font-size: 13px; }
-  .hist div { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); }
-  .hist .w { font-weight: 600; }
-  .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: var(--panel2); color: var(--muted); }
+  table.stats tr.sub td { font-size: 12.5px; padding-top: 3px; padding-bottom: 3px; }
+  table.stats tr.sub td:first-child { padding-left: 14px; }
+  .hist { font-size: 13px; }
+  .hist div { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .hist .w { font-weight: 700; }
+  .tag { font-size: 11px; padding: 1px 6px; border-radius: 6px; background: rgba(255,255,255,.1); color: var(--muted); }
   svg.chart { width: 100%; height: 90px; display: block; }
-  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 14px; width: min(420px, 92vw); }
+
+  dialog { background: #16191f; color: var(--text); border: 1px solid var(--line); border-radius: 16px; width: min(420px, 92vw); max-height: 90vh; overflow-y: auto; }
   dialog::backdrop { background: rgba(0,0,0,.6); }
   label { display: block; font-size: 13px; color: var(--muted); margin-top: 10px; }
-  input, select { width: 100%; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); margin-top: 4px; }
-  .toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: #000d; padding: 10px 16px; border-radius: 12px; display: none; z-index: 10; max-width: 92vw; }
-  @media (max-width: 520px) { .pl .sc { font-size: 46px; } }
+  input, select { width: 100%; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: #0f1115; color: var(--text); margin-top: 4px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .toast { position: fixed; left: 50%; bottom: calc(var(--sb) + 90px); transform: translateX(-50%); background: var(--glass-strong); border: 1px solid var(--line); padding: 10px 16px; border-radius: 12px; display: none; z-index: 10; max-width: 92vw; text-align: center; }
+
+  @media (max-height: 430px) { /* phone in landscape: tighter chrome */
+    .pl .sc { font-size: 38px; }
+    .pl { padding: 6px 8px 6px 10px; }
+    .bottom button { min-width: 52px; padding: 4px 6px; }
+    .banner, .calhint { top: calc(var(--st) + 54px); }
+  }
+  @media (prefers-reduced-motion: reduce) { .banner { transition: none; } }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header>
-    <h1>🏓 Ping-Pong Licznik</h1>
-    <div class="st"><span id="liveDot" class="dot"></span><span id="status">gotowy</span></div>
-  </header>
+<div id="app">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="overlay"></canvas>
 
-  <div class="board">
-    <div class="pl left" id="plL">
-      <div class="nm"><span class="serve" id="srvL"></span><span id="nmL">Gracz A</span></div>
-      <div class="side">lewa strona</div>
-      <div class="sc" id="scL">0</div>
-      <div class="adj"><button class="small" data-adj="L-">−</button><button class="small" data-adj="L+">+1</button></div>
-    </div>
-    <div class="mid">
-      <div class="games" id="games">sety 0 : 0</div>
-      <button class="small" id="swapBtn" title="Zamień strony">⇄</button>
-      <button class="small" id="undoBtn">Cofnij</button>
-    </div>
-    <div class="pl right" id="plR">
-      <div class="nm"><span id="nmR">Gracz B</span><span class="serve" id="srvR"></span></div>
-      <div class="side">prawa strona</div>
-      <div class="sc" id="scR">0</div>
-      <div class="adj"><button class="small" data-adj="R+">+1</button><button class="small" data-adj="R-">−</button></div>
+  <div class="empty" id="empty">
+    <h1>🏓 Ping-Pong Licznik</h1>
+    <p>Postaw telefon poziomo z boku stołu, tak żeby w kadrze był cały stół i siatka. Punkty i statystyki liczą się same.</p>
+    <div class="row">
+      <button class="primary" id="camBtn2">📷 Włącz kamerę</button>
+      <button id="fileBtn2">🎞 Wideo z pliku</button>
     </div>
   </div>
-  <div class="msg" id="msg">Ustaw telefon poziomo, z boku stołu, tak żeby był widoczny cały stół i siatka.</div>
 
-  <div class="stage" id="stage">
-    <video id="video" playsinline muted></video>
-    <canvas id="overlay"></canvas>
-    <div class="empty" id="empty">
-      <div>Wybierz źródło obrazu</div>
-      <div class="row" style="justify-content:center">
-        <button class="primary" id="camBtn2">📷 Kamera</button>
-        <button id="fileBtn2">🎞 Wideo z pliku</button>
+  <div class="top">
+    <div class="pl left glass" id="plL">
+      <div class="sc" id="scL">0</div>
+      <div class="info">
+        <div class="nm"><span class="serve" id="srvL"></span><span id="nmL">Gracz A</span></div>
+        <div class="adj"><button data-adj="L-" aria-label="Odejmij punkt lewemu">−</button><button data-adj="L+" aria-label="Dodaj punkt lewemu">+1</button></div>
       </div>
     </div>
-    <div class="hint" id="calHint">Przeciągnij 4 żółte punkty mniej więcej na <b>narożniki blatu</b> — po „Gotowe” same dociągną się do białych krawędzi. Zielona linia powinna wypaść na siatce, a czerwona na białej linii środkowej stołu.</div>
-    <div class="calbar" id="calBar">
-      <button id="calAuto">Auto</button>
-      <button class="primary" id="calOk">Gotowe ✓</button>
+    <div class="mid glass"><span id="liveDot" class="dot"></span><span id="status">gotowy</span><span class="games" id="games">sety 0:0</span></div>
+    <div class="pl right glass" id="plR">
+      <div class="sc" id="scR">0</div>
+      <div class="info">
+        <div class="nm"><span id="nmR">Gracz B</span><span class="serve" id="srvR"></span></div>
+        <div class="adj"><button data-adj="R+" aria-label="Dodaj punkt prawemu">+1</button><button data-adj="R-" aria-label="Odejmij punkt prawemu">−</button></div>
+      </div>
     </div>
   </div>
 
-  <div class="row controls">
-    <button id="camBtn">📷 Kamera</button>
-    <button id="fileBtn">🎞 Plik</button>
-    <button id="calBtn">📐 Kalibruj stół</button>
-    <button id="autoBtn" class="on">🤖 Auto-liczenie: wł.</button>
-    <button id="voiceBtn">🔈 Głos: wył.</button>
-    <button id="dbgBtn">🐞</button>
-    <button id="setBtn">⚙️ Ustawienia</button>
-    <input type="file" id="file" accept="video/*" hidden>
-  </div>
+  <div class="banner glass hide" id="msg"></div>
+  <div class="calhint glass" id="calHint">Przeciągnij 4 żółte punkty mniej więcej na <b>narożniki blatu</b>. Po „Gotowe” same dociągną się do krawędzi. Zielona linia = siatka, czerwona = linia środkowa.</div>
+  <div class="calbar" id="calBar"><button id="calAuto">Auto</button><button class="primary" id="calOk">Gotowe ✓</button></div>
+  <div class="rot glass">↻ Obróć telefon poziomo</div>
 
-  <section class="card">
-    <h2>Statystyki meczu</h2>
-    <table class="stats" id="stats"></table>
-  </section>
-  <section class="card">
-    <h2>Przebieg (przewaga punktowa)</h2>
-    <svg class="chart" id="chart" viewBox="0 0 300 90" preserveAspectRatio="none"></svg>
-  </section>
-  <section class="card">
-    <div class="row" style="justify-content:space-between"><h2 style="margin:0">Historia punktów</h2><button class="small" id="newMatch">Nowy mecz</button></div>
-    <div class="hist" id="hist"></div>
-  </section>
+  <div class="bottom glass" id="toolbar" hidden>
+    <button class="lens" id="lensBtn" hidden><span class="ic" id="lensIc">0.5×</span>obiektyw</button>
+    <button id="calBtn"><span class="ic">📐</span>kalibruj</button>
+    <button id="autoBtn" class="on"><span class="ic">🤖</span><span id="autoLbl">auto wł.</span></button>
+    <button id="voiceBtn"><span class="ic">🔈</span><span id="voiceLbl">głos wył.</span></button>
+    <button id="undoBtn"><span class="ic">↶</span>cofnij</button>
+    <button id="swapBtn"><span class="ic">⇄</span>strony</button>
+    <button id="menuBtn"><span class="ic">📊</span>statystyki</button>
+  </div>
 </div>
+
+<div class="sheet" id="sheet" hidden>
+  <div class="panel">
+    <div class="head"><h3>Mecz</h3><button id="sheetClose" aria-label="Zamknij">✕</button></div>
+    <div class="acts">
+      <button id="setBtn">⚙️ Ustawienia</button>
+      <button id="camBtn">📷 Kamera</button>
+      <button id="fileBtn">🎞 Plik wideo</button>
+      <button id="dbgBtn">🐞 Podgląd detekcji</button>
+      <button id="newMatch">Nowy mecz</button>
+    </div>
+    <section><h2>Statystyki</h2><table class="stats" id="stats"></table></section>
+    <section><h2>Przebieg (przewaga punktowa)</h2><svg class="chart" id="chart" viewBox="0 0 300 90" preserveAspectRatio="none"></svg></section>
+    <section><h2>Historia punktów</h2><div class="hist" id="hist"></div></section>
+  </div>
+</div>
+<input type="file" id="file" accept="video/*" hidden>
 
 <dialog id="settings">
   <form method="dialog">
@@ -160,7 +190,8 @@
       <select id="inBo"><option value="1">1</option><option value="2">2 (do 2 z 3)</option><option value="3">3 (do 3 z 5)</option></select></label>
     <label>Set do punktów
       <select id="inTo"><option value="11">11</option><option value="21">21</option></select></label>
-    <label><input type="checkbox" id="inSwap" style="width:auto"> Automatycznie zamieniaj strony po secie</label>
+    <label><input type="checkbox" id="inSwap" style="width:auto"> Po secie zakładaj zmianę stron</label>
+    <label><input type="checkbox" id="inRecog" style="width:auto"> Rozpoznawaj graczy automatycznie (po kolorach ubrania)</label>
     <div class="row" style="justify-content:flex-end;margin-top:14px"><button value="cancel">Anuluj</button><button class="primary" value="ok" id="setOk">Zapisz</button></div>
   </form>
 </dialog>
@@ -184,10 +215,14 @@ function freshMatch(prev) {
     names: prev ? prev.names : { A: 'Gracz A', B: 'Gracz B' },
     left: prev ? prev.left : 'A', firstServer: prev ? prev.firstServer : 'A',
     bestOf: prev ? prev.bestOf : 2, to: prev ? prev.to : 11, autoSwap: prev ? prev.autoSwap : true,
+    recognize: prev && prev.recognize === false ? false : true,
+    sig: { A: null, B: null },
     score: { A: 0, B: 0 }, games: { A: 0, B: 0 }, gameNo: 0, points: [], gameLog: [], over: false
   };
 }
 let M = load() || freshMatch();
+if (!M.sig) M.sig = { A: null, B: null };
+if (M.recognize === undefined) M.recognize = true;
 function load() { try { return JSON.parse(localStorage.getItem(KEY)); } catch (e) { return null; } }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(M)); } catch (e) {} }
 const other = (p) => p === 'A' ? 'B' : 'A';
@@ -217,13 +252,14 @@ function addPoint(winner, info) {
       M.gameNo++; M.score = { A: 0, B: 0 };
       msg = `Set dla ${M.names[gw]} (${a}:${b})`;
       if (M.autoSwap) { M.left = other(M.left); msg += ' — zamieńcie strony'; }
+      if (engine) engine.resetSides();
     }
     say(msg);
   } else {
     say(`${M.score[serverNow()]} do ${M.score[other(serverNow())]}`);
   }
   save(); render();
-  const why = info && info.reason ? ' — ' + REASON[info.reason] : '';
+  const why = info && info.reason && info.reason !== 'manual' ? ' · ' + reasonText(p) : '';
   setMsg(msg ? `<b>${msg}</b>` : `<b>Punkt: ${esc(M.names[winner])}</b>${why}`);
 }
 function undo() {
@@ -248,6 +284,12 @@ function recomputeScores() { // keep stored per-point score consistent after del
   for (const p of M.points) if (p.game === M.gameNo) { s[p.winner]++; p.score = { ...s }; }
 }
 
+const ERR_SHORT = { serve: 'zepsuty serwis', net: 'w siatkę', miss: 'poza stół' };
+function reasonText(p) {
+  if (!p.reason || p.reason === 'manual') return '';
+  if (ERR_SHORT[p.reason]) return `błąd: ${esc(M.names[other(p.winner)])} — ${ERR_SHORT[p.reason]}`;
+  return REASON[p.reason] || '';
+}
 const REASON = { serve: 'błąd serwisu', unreturned: 'rywal nie odebrał', double: 'dwa odbicia u rywala', net: 'błąd: siatka / własna strona', miss: 'błąd: piłka poza stołem', manual: 'ręcznie' };
 
 // ---------------- rendering ----------------
@@ -259,52 +301,62 @@ function render() {
   $('plL').className = 'pl left ' + L; $('plR').className = 'pl right ' + R;
   const s = serverNow();
   $('srvL').classList.toggle('on', !M.over && s === L); $('srvR').classList.toggle('on', !M.over && s === R);
-  $('games').textContent = `sety ${M.games[L]} : ${M.games[R]}`;
+  $('games').textContent = `sety ${M.games[L]}:${M.games[R]}`;
   renderStats(); renderHist(); renderChart();
 }
 function pct(a, b) { return b ? Math.round(100 * a / b) + '%' : '–'; }
 function renderStats() {
   const P = M.points, st = {};
+  const ERR = ['net', 'miss', 'serve'];
+  const kmh = (v) => v ? Math.round(v * 3.6) : null;
   for (const k of ['A', 'B']) {
-    const won = P.filter(p => p.winner === k);
+    const won = P.filter(p => p.winner === k), lost = P.filter(p => p.winner !== k);
     const srv = P.filter(p => p.server === k), rcv = P.filter(p => p.server !== k);
     let streak = 0, best = 0;
     for (const p of P) { streak = p.winner === k ? streak + 1 : 0; best = Math.max(best, streak); }
+    const myShots = P.flatMap(p => (p.shotList || []).filter(x => x.p === k));
+    const speeds = myShots.map(x => x.v).filter(v => v);
     st[k] = {
       pts: won.length, pct: pct(won.length, P.length),
       srv: `${srv.filter(p => p.winner === k).length}/${srv.length}`, srvp: pct(srv.filter(p => p.winner === k).length, srv.length),
       rcv: `${rcv.filter(p => p.winner === k).length}/${rcv.length}`,
-      unret: won.filter(p => p.reason === 'unreturned' || p.reason === 'double').length,
-      err: won.filter(p => p.reason === 'net' || p.reason === 'miss' || p.reason === 'serve').length,
-      ownErr: P.filter(p => p.winner !== k && (p.reason === 'net' || p.reason === 'miss' || p.reason === 'serve')).length,
+      winners: won.filter(p => p.reason === 'unreturned' || p.reason === 'double').length,
+      own: lost.filter(p => ERR.includes(p.reason)).length,
+      ownServe: lost.filter(p => p.reason === 'serve').length,
+      ownNet: lost.filter(p => p.reason === 'net').length,
+      ownOut: lost.filter(p => p.reason === 'miss').length,
+      shots: myShots.length,
+      smash: myShots.filter(x => x.type === 'smash').length,
+      lob: myShots.filter(x => x.type === 'lob').length,
+      vmax: speeds.length ? kmh(Math.max(...speeds)) + ' km/h' : '–',
+      vavg: speeds.length ? kmh(speeds.reduce((a, b) => a + b, 0) / speeds.length) + ' km/h' : '–',
       streak: best
     };
   }
   const auto = P.filter(p => p.duration);
   const avgDur = auto.length ? (auto.reduce((s, p) => s + p.duration, 0) / auto.length).toFixed(1) + ' s' : '–';
   const longest = auto.length ? Math.max(...auto.map(p => p.duration)).toFixed(1) + ' s' : '–';
-  const avgShots = auto.length ? (auto.reduce((s, p) => s + (p.shots || 0), 0) / auto.length).toFixed(1) : '–';
   const A = 'A', B = 'B';
-  const rows = [
-    ['Punkty', st[A].pts, st[B].pts], ['% wygranych punktów', st[A].pct, st[B].pct],
-    ['Punkty przy swoim serwisie', st[A].srv + ' (' + st[A].srvp + ')', st[B].srv + ' (' + st[B].srvp + ')'],
-    ['Punkty przy odbiorze', st[A].rcv, st[B].rcv],
-    ['Wygrane: rywal nie odebrał', st[A].unret, st[B].unret],
-    ['Wygrane z błędu rywala', st[A].err, st[B].err],
-    ['Własne błędy (siatka/aut/serwis)', st[A].ownErr, st[B].ownErr],
-    ['Najdłuższa seria punktów', st[A].streak, st[B].streak],
-  ];
+  const row = (label, k, sub) => `<tr${sub ? ' class="sub"' : ''}><td>${label}</td><td>${st[A][k]}</td><td>${st[B][k]}</td></tr>`;
   $('stats').innerHTML = `<tr><th></th><th style="color:var(--a)">${esc(M.names.A)}</th><th style="color:var(--b)">${esc(M.names.B)}</th></tr>` +
-    rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('') +
-    `<tr><td>Wymiany (auto): śr. czas / najdłuższa</td><td colspan="2">${avgDur} / ${longest}</td></tr>` +
-    `<tr><td>Śr. liczba uderzeń w wymianie</td><td colspan="2">${avgShots}</td></tr>` +
+    row('Punkty', 'pts') + row('% wygranych punktów', 'pct') +
+    `<tr><td>Punkty przy swoim serwisie</td><td>${st[A].srv} (${st[A].srvp})</td><td>${st[B].srv} (${st[B].srvp})</td></tr>` +
+    row('Punkty przy odbiorze', 'rcv') +
+    row('Wygrane: rywal nie odebrał', 'winners') +
+    row('Stracone z własnej winy', 'own') +
+    row('– błąd serwisu', 'ownServe', 1) + row('– w siatkę', 'ownNet', 1) + row('– poza stół', 'ownOut', 1) +
+    row('Ścięcia', 'smash') + row('Loby', 'lob') +
+    row('Uderzenia (wykryte)', 'shots') +
+    row('Najszybsze uderzenie (ok.)', 'vmax') + row('Średnia prędkość (ok.)', 'vavg') +
+    row('Najdłuższa seria punktów', 'streak') +
+    `<tr><td>Wymiany: śr. czas / najdłuższa</td><td colspan="2">${avgDur} / ${longest}</td></tr>` +
     (M.gameLog.length ? `<tr><td>Sety</td><td colspan="2">${M.gameLog.map(g => g.A + ':' + g.B).join(', ')}</td></tr>` : '');
 }
 function renderHist() {
   $('hist').innerHTML = M.points.slice().reverse().map((p, i) => {
     const n = M.points.length - i;
     const c = p.winner === 'A' ? 'var(--a)' : 'var(--b)';
-    return `<div><span>${n}. <span class="w" style="color:${c}">${esc(M.names[p.winner])}</span> <span class="tag">${p.auto ? 'auto' : 'ręcznie'}</span> ${p.reason && p.reason !== 'manual' ? REASON[p.reason] : ''}</span><span>${p.score.A}:${p.score.B}${p.duration ? ' · ' + p.duration.toFixed(1) + 's' : ''}</span></div>`;
+    return `<div><span>${n}. <span class="w" style="color:${c}">${esc(M.names[p.winner])}</span> <span class="tag">${p.auto ? 'auto' : 'ręcznie'}</span> ${reasonText(p)}</span><span>${p.score.A}:${p.score.B}${p.duration ? ' · ' + p.duration.toFixed(1) + 's' : ''}</span></div>`;
   }).join('') || '<div><span style="color:var(--muted)">Brak punktów</span></div>';
 }
 function renderChart() {
@@ -316,7 +368,11 @@ function renderChart() {
     `<text x="4" y="12" fill="#60a5fa" font-size="10">${esc(M.names.A)} ↑</text><text x="4" y="86" fill="#f59e0b" font-size="10">${esc(M.names.B)} ↓</text>` +
     `<polyline fill="none" stroke="#eef0f4" stroke-width="1.5" points="${pts}" vector-effect="non-scaling-stroke"/>`;
 }
-function setMsg(h) { $('msg').innerHTML = h; }
+let msgT;
+function setMsg(h, ms) {
+  const m = $('msg'); m.innerHTML = h; m.classList.remove('hide');
+  clearTimeout(msgT); msgT = setTimeout(() => m.classList.add('hide'), ms || 3500);
+}
 let toastT; function toast(s) { const t = $('toast'); t.textContent = s; t.style.display = 'block'; clearTimeout(toastT); toastT = setTimeout(() => t.style.display = 'none', 2600); }
 function say(s) {
   if (!voiceOn || !window.speechSynthesis) return;
@@ -339,7 +395,8 @@ function onEngineEvent(e) {
   if (e.type === 'point') {
     setStatus('śledzę stół', true);
     if (!autoOn || calibrating) return;
-    addPoint(playerOnSide(e.winner), { auto: true, reason: e.reason, shots: e.shots, duration: e.duration });
+    const shotList = (e.shotInfo || []).map(x => ({ p: playerOnSide(x.by), type: x.type, v: x.speed }));
+    addPoint(playerOnSide(e.winner), { auto: true, reason: e.reason, shots: e.shots, duration: e.duration, shotList });
   }
 }
 function fitCanvas() {
@@ -416,18 +473,69 @@ function draw(t) {
 }
 
 // ---------------- sources ----------------
+// ---------------- camera + lens (1x / 0.5x ultra-wide) ----------------
+let lens = (() => { try { return localStorage.getItem('pp-lens') || '1'; } catch (e) { return '1'; } })();
+let lensMode = '1'; // what is actually active: '1', '0.5' (zoom or ultra-wide device), or 'dev:<n>'
+function camConstraints(extra) {
+  return { audio: false, video: Object.assign({ width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } }, extra) };
+}
+async function backCameras() {
+  try {
+    const ds = await navigator.mediaDevices.enumerateDevices();
+    return ds.filter(d => d.kind === 'videoinput' && !/front|przedni|user|facetime/i.test(d.label));
+  } catch (e) { return []; }
+}
+async function openStream(want) {
+  // returns { stream, mode, label }
+  if (want === '0.5') {
+    // a) dedicated ultra-wide camera (iPhone: "Back Ultra Wide Camera" / "ultraszerokokątny")
+    const cams = await backCameras();
+    const uw = cams.find(d => /ultra|0[.,]5/i.test(d.label));
+    if (uw) {
+      try { const st = await navigator.mediaDevices.getUserMedia(camConstraints({ deviceId: { exact: uw.deviceId } })); return { stream: st, mode: '0.5', label: uw.label }; } catch (e) {}
+    }
+    // b) logical camera that can zoom below 1x (many Android phones)
+    try {
+      const st = await navigator.mediaDevices.getUserMedia(camConstraints({ facingMode: { ideal: 'environment' } }));
+      const tr = st.getVideoTracks()[0], caps = tr.getCapabilities ? tr.getCapabilities() : {};
+      if (caps.zoom && caps.zoom.min < 1) {
+        await tr.applyConstraints({ advanced: [{ zoom: Math.max(caps.zoom.min, 0.5) }] });
+        return { stream: st, mode: '0.5', label: 'zoom ' + Math.max(caps.zoom.min, 0.5) + '×' };
+      }
+      st.getTracks().forEach(t => t.stop());
+    } catch (e) {}
+    return null;
+  }
+  const st = await navigator.mediaDevices.getUserMedia(camConstraints({ facingMode: { ideal: 'environment' } }));
+  return { stream: st, mode: '1', label: '' };
+}
 async function startCamera() {
   stopSource();
+  let r = null;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } } });
+    if (lens === '0.5') r = await openStream('0.5');
+    if (!r) r = await openStream('1');
   } catch (e) { toast('Brak dostępu do kamery: ' + e.message); return; }
+  if (lens === '0.5' && r.mode !== '0.5') toast('Ten telefon nie udostępnia obiektywu 0.5× przeglądarce — używam 1×');
+  stream = r.stream; lensMode = r.mode;
   source = 'camera'; video.srcObject = stream; video.loop = false;
   await video.play().catch(() => {});
-  try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  acquireWakeLock();
   begin();
 }
+async function toggleLens() {
+  if (source !== 'camera') return;
+  lens = lensMode === '0.5' ? '1' : '0.5';
+  try { localStorage.setItem('pp-lens', lens); } catch (e) {}
+  await startCamera();
+  toast(lensMode === '0.5' ? 'Obiektyw 0.5× (szeroki kąt)' : 'Obiektyw 1×');
+}
+async function acquireWakeLock() {
+  try { if (navigator.wakeLock && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); } } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && source === 'camera') acquireWakeLock(); });
 function startFile(f) {
-  stopSource();
+  stopSource(); lensMode = '1';
   source = 'file'; video.srcObject = null; video.src = URL.createObjectURL(f); video.loop = false; video.controls = false;
   video.onloadeddata = () => { begin(); video.play().catch(() => {}); };
 }
@@ -446,10 +554,15 @@ async function analyzeFile(fromT) {
   let t = fromT || 0;
   newEngine(true);
   setStatus('analiza 0%', true);
+  let lastSum = -1, retries = 0;
+  const checksum = (d) => { let h = 0; for (let i = 0; i < d.length; i += 4 * 997) h = (h * 31 + d[i] + d[i + 1] * 7 + d[i + 2] * 13) | 0; return h; };
   while (analyzing && t < dur - 0.01) {
     await seek(t);
     pctx.drawImage(video, 0, 0, PW, PH);
-    const img = pctx.getImageData(0, 0, PW, PH); lastRGBA = img.data;
+    const img = pctx.getImageData(0, 0, PW, PH);
+    const sum = checksum(img.data);
+    if (sum === lastSum && retries < 3) { t += step / 2; retries++; continue; } // browser showed the same frame again
+    lastSum = sum; retries = 0; lastRGBA = img.data;
     engine.process(img.data, t);
     if (engine.debug.ball) trail.push({ x: engine.debug.ball.x, y: engine.debug.ball.y, t });
     lastT = t; draw(t);
@@ -461,10 +574,11 @@ async function analyzeFile(fromT) {
   setStatus('analiza zakończona', false);
 }
 function begin() {
-  $('empty').style.display = 'none';
+  $('empty').hidden = true; $('toolbar').hidden = false; $('app').classList.add('running');
+  $('lensBtn').hidden = source !== 'camera';
+  $('lensIc').textContent = lensMode === '0.5' ? '1×' : '0.5×';
   const vw = video.videoWidth || 1280, vh = video.videoHeight || 720;
   PH = Math.round(PW * vh / vw); proc.width = PW; proc.height = PH;
-  $('stage').style.aspectRatio = `${vw} / ${vh}`;
   fitCanvas();
   if (vh > vw) toast('Obróć telefon poziomo — stół powinien być poziomo w kadrze');
   const saved = loadCorners();
@@ -480,8 +594,35 @@ function begin() {
 }
 video.addEventListener('ended', () => { setStatus('koniec wideo', false); if (engine && engine.rally) engine.endRally(lastT + 2); });
 
+// ---------------- player recognition (clothing colours on each side) ----------------
+let swapVotes = 0, recogStart = 0;
+function checkPlayers() {
+  if (!M.recognize || !engine || calibrating || !engine.table || source === null) return;
+  const s = engine.sideSignature();
+  if (!s || !s.L || !s.R || s.nL < 300 || s.nR < 300) return;
+  const D = PPEngine.sigDistance, L = M.left, R = other(L);
+  if (!M.sig.A || !M.sig.B) {
+    if (!recogStart) recogStart = performance.now();
+    if (performance.now() - recogStart > 8000) { M.sig[L] = s.L; M.sig[R] = s.R; save(); }
+    return;
+  }
+  const same = D(s.L, M.sig[L]) + D(s.R, M.sig[R]), swap = D(s.L, M.sig[R]) + D(s.R, M.sig[L]);
+  if (swap + 0.15 < same) {
+    if (++swapVotes >= 2) {
+      swapVotes = 0; M.left = R; save(); render();
+      setMsg(`<b>Rozpoznano graczy:</b> ${esc(M.names[R])} po lewej, ${esc(M.names[L])} po prawej`, 4500);
+    }
+  } else {
+    swapVotes = 0;
+    if (same < 0.25) { // keep learning slowly (lighting changes)
+      for (const [side, k] of [[s.L, L], [s.R, R]]) M.sig[k] = M.sig[k].map((v, i) => v * 0.92 + side[i] * 0.08);
+    }
+  }
+}
+setInterval(checkPlayers, 2000);
+
 // ---------------- calibration ----------------
-function ckey() { return 'pp-corners-' + PW + 'x' + PH; }
+function ckey() { return 'pp-corners-' + (source === 'camera' ? 'cam' + lensMode : 'file') + '-' + PW + 'x' + PH; }
 function loadCorners() { try { return JSON.parse(localStorage.getItem(ckey())); } catch (e) { return null; } }
 function autoCorners() {
   const T = lastRGBA && PPEngine.detectTable(lastRGBA, PW, PH);
@@ -493,7 +634,7 @@ function startCalibration(auto) {
   if (source === 'file') video.pause();
   if (!corners || auto === 'force') corners = autoCorners();
   $('calHint').style.display = 'block'; $('calBar').style.display = 'flex';
-  setMsg('Kalibracja: dopasuj narożniki blatu');
+  $('msg').classList.add('hide');
   draw(lastT);
 }
 function finishCalibration() {
@@ -501,7 +642,7 @@ function finishCalibration() {
   try { localStorage.setItem(ckey(), JSON.stringify(corners)); } catch (e) {}
   newEngine();
   if (source === 'file') analyzeFile();
-  setMsg('Gotowe — graj! Punkty liczą się automatycznie. Popraw ręcznie przyciskami +1 / −, jeśli trzeba.');
+  setMsg('<b>Gotowe — grajcie!</b> Punkty liczą się same. Pomyłkę popraw przyciskami +1 / −.', 5000);
 }
 let drag = -1;
 function evPos(e) {
@@ -526,18 +667,25 @@ overlay.addEventListener('pointermove', (e) => {
 overlay.addEventListener('pointerup', () => { drag = -1; });
 
 // ---------------- UI wiring ----------------
-$('camBtn').onclick = $('camBtn2').onclick = startCamera;
-$('fileBtn').onclick = $('fileBtn2').onclick = () => $('file').click();
+const openSheet = (on) => { $('sheet').hidden = !on; };
+$('menuBtn').onclick = () => openSheet(true);
+$('sheetClose').onclick = () => openSheet(false);
+$('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) openSheet(false); });
+$('camBtn2').onclick = startCamera;
+$('camBtn').onclick = () => { openSheet(false); startCamera(); };
+$('fileBtn2').onclick = () => $('file').click();
+$('fileBtn').onclick = () => { openSheet(false); $('file').click(); };
+$('lensBtn').onclick = toggleLens;
 $('file').onchange = (e) => { const f = e.target.files[0]; if (f) startFile(f); e.target.value = ''; };
 $('calBtn').onclick = () => { if (!running) { toast('Najpierw włącz kamerę lub wideo'); return; } startCalibration('force'); };
 $('calAuto').onclick = () => { corners = autoCorners(); draw(lastT); };
 $('calOk').onclick = finishCalibration;
-$('autoBtn').onclick = () => { autoOn = !autoOn; $('autoBtn').textContent = '🤖 Auto-liczenie: ' + (autoOn ? 'wł.' : 'wył.'); $('autoBtn').classList.toggle('on', autoOn); };
-$('voiceBtn').onclick = () => { voiceOn = !voiceOn; $('voiceBtn').textContent = '🔈 Głos: ' + (voiceOn ? 'wł.' : 'wył.'); $('voiceBtn').classList.toggle('on', voiceOn); if (voiceOn) say('Głos włączony'); };
+$('autoBtn').onclick = () => { autoOn = !autoOn; $('autoLbl').textContent = 'auto ' + (autoOn ? 'wł.' : 'wył.'); $('autoBtn').classList.toggle('on', autoOn); toast(autoOn ? 'Automatyczne liczenie włączone' : 'Automatyczne liczenie wyłączone — licz przyciskami +1'); };
+$('voiceBtn').onclick = () => { voiceOn = !voiceOn; $('voiceLbl').textContent = 'głos ' + (voiceOn ? 'wł.' : 'wył.'); $('voiceBtn').classList.toggle('on', voiceOn); if (voiceOn) say('Głos włączony'); };
 $('dbgBtn').onclick = () => { debug = !debug; $('dbgBtn').classList.toggle('on', debug); };
 $('undoBtn').onclick = undo;
-$('swapBtn').onclick = () => { M.left = other(M.left); save(); render(); toast('Zamieniono strony'); };
-$('newMatch').onclick = () => { if (confirm('Zacząć nowy mecz? Obecny wynik zostanie wyczyszczony.')) { M = freshMatch(M); save(); render(); setMsg('Nowy mecz'); } };
+$('swapBtn').onclick = () => { M.left = other(M.left); M.sig = { A: null, B: null }; recogStart = 0; if (engine) engine.resetSides(); save(); render(); toast('Zamieniono strony — uczę się wyglądu graczy od nowa'); };
+$('newMatch').onclick = () => { if (confirm('Zacząć nowy mecz? Obecny wynik zostanie wyczyszczony.')) { M = freshMatch(M); recogStart = 0; save(); render(); openSheet(false); setMsg('<b>Nowy mecz</b>'); } };
 document.querySelectorAll('[data-adj]').forEach(b => b.onclick = () => {
   const [side, op] = [b.dataset.adj[0], b.dataset.adj[1]];
   const pl = playerOnSide(side);
@@ -545,17 +693,22 @@ document.querySelectorAll('[data-adj]').forEach(b => b.onclick = () => {
 });
 $('setBtn').onclick = () => {
   $('inA').value = M.names.A; $('inB').value = M.names.B; $('inLeft').value = M.left; $('inSrv').value = M.firstServer;
-  $('inBo').value = M.bestOf; $('inTo').value = M.to; $('inSwap').checked = M.autoSwap;
+  $('inBo').value = M.bestOf; $('inTo').value = M.to; $('inSwap').checked = M.autoSwap; $('inRecog').checked = M.recognize;
   $('inLeft').options[0].text = $('inSrv').options[0].text = M.names.A; $('inLeft').options[1].text = $('inSrv').options[1].text = M.names.B;
   $('settings').showModal();
 };
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') return;
   M.names.A = $('inA').value.trim() || 'Gracz A'; M.names.B = $('inB').value.trim() || 'Gracz B';
-  M.left = $('inLeft').value; M.firstServer = $('inSrv').value; M.bestOf = +$('inBo').value; M.to = +$('inTo').value; M.autoSwap = $('inSwap').checked;
+  const leftChanged = M.left !== $('inLeft').value;
+  M.left = $('inLeft').value; M.firstServer = $('inSrv').value;
+  if (leftChanged) { M.sig = { A: null, B: null }; recogStart = 0; if (engine) engine.resetSides(); }
+  M.bestOf = +$('inBo').value; M.to = +$('inTo').value; M.autoSwap = $('inSwap').checked; M.recognize = $('inRecog').checked;
   save(); render();
 });
-window.addEventListener('resize', () => { fitCanvas(); if (!running) draw(lastT); });
+const onResize = () => { fitCanvas(); draw(lastT); };
+window.addEventListener('resize', onResize);
+window.addEventListener('orientationchange', () => setTimeout(onResize, 300));
 render();
 // optional: ?src=video.mp4 loads a video from URL (for testing)
 const qs = new URLSearchParams(location.search).get('src');
