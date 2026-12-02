@@ -69,9 +69,11 @@
   .empty button { padding: 12px 18px; font-size: 16px; }
 
   /* calibration */
-  .calhint { position: absolute; left: 50%; transform: translateX(-50%); top: calc(var(--st) + 64px); width: min(560px, 90vw); border-radius: 14px; padding: 10px 14px; font-size: 14px; text-align: center; display: none; }
-  .calbar { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--sb) + 84px); display: none; gap: 10px; }
-  .calbar button { padding: 10px 18px; font-size: 16px; }
+  .calhint { position: absolute; left: 50%; transform: translateX(-50%); top: calc(var(--st) + 8px); max-width: 92vw; border-radius: 999px; padding: 5px 12px; font-size: 12.5px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: none; pointer-events: none; transition: opacity .6s; }
+  .calhint.faded { opacity: .35; }
+  .calbar { position: absolute; right: calc(var(--sr) + 10px); bottom: calc(var(--sb) + 10px); display: none; gap: 8px; }
+  .calbar button { padding: 9px 16px; font-size: 15px; }
+  #app.calibrating .top, #app.calibrating .bottom, #app.calibrating .banner, #app.calibrating .rot { display: none !important; }
 
   .rot { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(var(--sb) + 84px); border-radius: 999px; padding: 6px 14px; font-size: 13px; display: none; }
   @media (orientation: portrait) { #app.running .rot { display: block; } }
@@ -107,7 +109,7 @@
     .pl .sc { font-size: 38px; }
     .pl { padding: 6px 8px 6px 10px; }
     .bottom button { min-width: 52px; padding: 4px 6px; }
-    .banner, .calhint { top: calc(var(--st) + 54px); }
+    .banner { top: calc(var(--st) + 54px); }
   }
   @media (prefers-reduced-motion: reduce) { .banner { transition: none; } }
 </style>
@@ -145,7 +147,7 @@
   </div>
 
   <div class="banner glass hide" id="msg"></div>
-  <div class="calhint glass" id="calHint">Przeciągnij 4 żółte punkty mniej więcej na <b>narożniki blatu</b>. Po „Gotowe” same dociągną się do krawędzi. Zielona linia = siatka, czerwona = linia środkowa.</div>
+  <div class="calhint glass" id="calHint">Przeciągnij żółte punkty na <b>narożniki blatu</b></div>
   <div class="calbar" id="calBar"><button id="calAuto">Auto</button><button class="primary" id="calOk">Gotowe ✓</button></div>
   <div class="rot glass">↻ Obróć telefon poziomo</div>
 
@@ -442,7 +444,6 @@ function draw(t) {
     octx.strokeStyle = calibrating ? 'rgba(248,113,113,.9)' : 'rgba(248,113,113,.4)'; octx.lineWidth = 2; octx.beginPath(); octx.moveTo(...P(...m0)); octx.lineTo(...P(...m1)); octx.stroke();
     octx.strokeStyle = '#4ade80'; octx.lineWidth = 3; octx.beginPath(); octx.moveTo(...P(...T.netF)); octx.lineTo(...P(...T.netN)); octx.stroke();
     if (calibrating) {
-      const lbl = ['LT', 'PT', 'PP', 'LP'];
       T.corners.forEach((c, i) => {
         const [x, y] = P(c[0], c[1]);
         octx.fillStyle = 'rgba(250,204,21,.25)'; octx.beginPath(); octx.arc(x, y, 22, 0, 7); octx.fill();
@@ -450,6 +451,7 @@ function draw(t) {
       });
     }
   }
+  if (calibrating) drawLoupe();
   if (!calibrating) {
     while (trail.length && t - trail[0].t > 0.6) trail.shift();
     octx.lineWidth = 3; octx.lineCap = 'round';
@@ -634,17 +636,41 @@ function startCalibration(auto) {
   if (source === 'file') video.pause();
   if (!corners || auto === 'force') corners = autoCorners();
   $('calHint').style.display = 'block'; $('calBar').style.display = 'flex';
+  $('calHint').classList.remove('faded'); setTimeout(() => $('calHint').classList.add('faded'), 3500);
+  $('app').classList.add('calibrating');
   $('msg').classList.add('hide');
   draw(lastT);
 }
 function finishCalibration() {
   calibrating = false; $('calHint').style.display = 'none'; $('calBar').style.display = 'none';
+  $('app').classList.remove('calibrating');
   try { localStorage.setItem(ckey(), JSON.stringify(corners)); } catch (e) {}
   newEngine();
   if (source === 'file') analyzeFile();
   setMsg('<b>Gotowe — grajcie!</b> Punkty liczą się same. Pomyłkę popraw przyciskami +1 / −.', 5000);
 }
-let drag = -1;
+let drag = -1, dragPos = null;
+function drawLoupe() {
+  if (drag < 0 || !corners || !proc.width) return;
+  const { s, ox, oy } = viewRect(), dpr = window.devicePixelRatio || 1;
+  const c = corners[drag], cx = ox + c[0] * s, cy = oy + c[1] * s;
+  const R = 62 * dpr, zoom = 3; // loupe radius (device px) and magnification
+  // place the loupe above the corner (or below if no room), away from the finger
+  let lx = cx, ly = cy - R - 50 * dpr;
+  if (ly - R < 0) ly = cy + R + 50 * dpr;
+  lx = Math.max(R + 4, Math.min(overlay.width - R - 4, lx));
+  const srcR = R / (s * zoom); // radius in processing pixels
+  octx.save();
+  octx.beginPath(); octx.arc(lx, ly, R, 0, 7); octx.closePath();
+  octx.fillStyle = '#000'; octx.fill(); octx.clip();
+  octx.imageSmoothingEnabled = false;
+  octx.drawImage(proc, c[0] - srcR, c[1] - srcR, srcR * 2, srcR * 2, lx - R, ly - R, R * 2, R * 2);
+  octx.restore();
+  octx.strokeStyle = '#facc15'; octx.lineWidth = 2 * dpr;
+  octx.beginPath(); octx.arc(lx, ly, R, 0, 7); octx.stroke();
+  octx.lineWidth = 1 * dpr; octx.beginPath();
+  octx.moveTo(lx - 12 * dpr, ly); octx.lineTo(lx + 12 * dpr, ly); octx.moveTo(lx, ly - 12 * dpr); octx.lineTo(lx, ly + 12 * dpr); octx.stroke();
+}
 function evPos(e) {
   const r = overlay.getBoundingClientRect(), dpr = window.devicePixelRatio || 1, { s, ox, oy } = viewRect();
   return [((e.clientX - r.left) * dpr - ox) / s, ((e.clientY - r.top) * dpr - oy) / s];
@@ -661,10 +687,16 @@ overlay.addEventListener('pointermove', (e) => {
   const [x, y] = evPos(e);
   corners[drag] = [Math.max(0, Math.min(PW, x)), Math.max(0, Math.min(PH, y))];
   // keep canonical order LF, RF, RN, LN
+  const moved = corners[drag].slice();
   corners = PPEngine.tableFromCorners(corners).corners.map(p => p.slice());
+  // canonical re-ordering may move the dragged point to another index: follow it
+  let bi = 0, bd = 1e9; corners.forEach((c, i) => { const d = Math.hypot(c[0] - moved[0], c[1] - moved[1]); if (d < bd) { bd = d; bi = i; } });
+  drag = bi;
   draw(lastT);
 });
-overlay.addEventListener('pointerup', () => { drag = -1; });
+const endDrag = () => { drag = -1; draw(lastT); };
+overlay.addEventListener('pointerup', endDrag);
+overlay.addEventListener('pointercancel', endDrag);
 
 // ---------------- UI wiring ----------------
 const openSheet = (on) => { $('sheet').hidden = !on; };
