@@ -2,7 +2,7 @@
 <html lang="pl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -18,6 +18,8 @@
     color-scheme: dark;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-text-size-adjust: 100%; }
+  .sheet .panel, dialog { touch-action: pan-y; -webkit-user-select: text; user-select: text; }
   html, body { margin: 0; height: 100%; background: #000; color: var(--text); font: 15px/1.35 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; overscroll-behavior: none; }
   button { font: inherit; color: var(--text); background: var(--glass); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; cursor: pointer; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
   button:active { transform: scale(.96); }
@@ -538,8 +540,20 @@ async function acquireWakeLock() {
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && source === 'camera') acquireWakeLock(); });
 function startFile(f) {
   stopSource(); lensMode = '1';
-  source = 'file'; video.srcObject = null; video.src = URL.createObjectURL(f); video.loop = false; video.controls = false;
-  video.onloadeddata = () => { begin(); video.play().catch(() => {}); };
+  source = 'file'; video.srcObject = null; video.loop = false; video.controls = false;
+  video.muted = true; video.playsInline = true;
+  let started = false;
+  const go = () => {
+    if (started || !video.videoWidth) return;
+    started = true; video.onloadeddata = video.oncanplay = video.onloadedmetadata = null;
+    begin();
+  };
+  video.onloadeddata = go; video.oncanplay = go; video.onloadedmetadata = () => { video.play().catch(() => {}); setTimeout(go, 400); };
+  video.onerror = () => toast('Nie mogę odtworzyć tego pliku wideo w przeglądarce');
+  video.src = URL.createObjectURL(f);
+  video.load();
+  video.play().catch(() => {});
+  setStatus('wczytuję wideo…', true);
 }
 function stopSource() {
   running = false; analyzing = false;
@@ -627,8 +641,12 @@ setInterval(checkPlayers, 2000);
 function ckey() { return 'pp-corners-' + (source === 'camera' ? 'cam' + lensMode : 'file') + '-' + PW + 'x' + PH; }
 function loadCorners() { try { return JSON.parse(localStorage.getItem(ckey())); } catch (e) { return null; } }
 function autoCorners() {
+  let c = null;
+  try { c = lastRGBA && PPEngine.autoCorners(lastRGBA, PW, PH); } catch (e) { c = null; }
+  if (c) return c.map(p => [p[0], p[1]]);
   const T = lastRGBA && PPEngine.detectTable(lastRGBA, PW, PH);
   if (T) return T.corners.map(p => [p[0], p[1]]);
+  toast('Nie widzę niebieskiego stołu — ustaw narożniki ręcznie');
   return [[PW * 0.3, PH * 0.55], [PW * 0.7, PH * 0.55], [PW * 0.75, PH * 0.68], [PW * 0.25, PH * 0.68]];
 }
 function startCalibration(auto) {
@@ -742,6 +760,12 @@ const onResize = () => { fitCanvas(); draw(lastT); };
 window.addEventListener('resize', onResize);
 window.addEventListener('orientationchange', () => setTimeout(onResize, 300));
 render();
+// block page zoom (iOS ignores user-scalable=no): pinch, double-tap and trackpad/ctrl zoom
+['gesturestart', 'gesturechange', 'gestureend'].forEach(ev => document.addEventListener(ev, e => e.preventDefault(), { passive: false }));
+document.addEventListener('touchmove', e => { if (e.touches.length > 1 || (e.scale && e.scale !== 1)) e.preventDefault(); }, { passive: false });
+// (double-tap zoom is already disabled by touch-action: none; quick repeated taps on +1 must still work)
+document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
+document.addEventListener('wheel', e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
 // optional: ?src=video.mp4 loads a video from URL (for testing)
 const qs = new URLSearchParams(location.search).get('src');
 if (qs) { source = 'file'; video.src = qs; video.onloadeddata = () => { begin(); video.play().catch(() => {}); }; }

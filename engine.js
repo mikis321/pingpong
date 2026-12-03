@@ -239,6 +239,43 @@
     return edgeScore(M, LF, RF, 80) + edgeScore(M, RF, RN, 30) + 1.2 * edgeScore(M, RN, LN, 80) + edgeScore(M, LN, LF, 30)
       + 0.8 * (edgeScore(M, m0, mA, 40) + edgeScore(M, mB, m1, 40));
   }
+  // full automatic outline: colour mask gives a rough quad, then each corner is searched
+  // over a wide area to best match the white border lines and the centre line
+  function autoCorners(rgba, W, H) {
+    const T = detectTable(rgba, W, H);
+    if (!T) return null;
+    let c = T.corners.map(p => p.slice()); // LF, RF, RN, LN
+    const L = T.Lpx;
+    const box = { x0: Math.max(0, Math.floor(T.minX - 0.15 * L)), y0: Math.max(0, Math.floor(T.minY - 0.3 * L)), x1: Math.min(W, Math.ceil(T.maxX + 0.15 * L)), y1: Math.min(H, Math.ceil(T.maxY + 0.15 * L)) };
+    const M = lineResponse(rgba, W, H, box);
+    const area = (q) => { let a = 0; for (let i = 0; i < 4; i++) { const p = q[i], n = q[(i + 1) % 4]; a += p[0] * n[1] - n[0] * p[1]; } return Math.abs(a) / 2; };
+    const minArea = T.pixArea * 0.9; // the outline must cover at least the visible blue top
+    const ok = (q) => {
+      const [lf, rf, rn, ln] = q;
+      return lf[1] < ln[1] - 0.04 * L && rf[1] < rn[1] - 0.06 * L && lf[0] > ln[0] + 0.01 * L && rf[0] > lf[0] + 0.3 * L && area(q) >= minArea;
+    };
+    const search = (k, xa, xb, ya, yb, step) => {
+      let best = ok(c) ? outlineScore(M, c) : -1, bp = c[k].slice();
+      for (let y = ya; y <= yb; y += step) for (let x = xa; x <= xb; x += step) {
+        const t = c.map(p => p.slice()); t[k] = [x, y];
+        if (!ok(t)) continue;
+        const v = outlineScore(M, t);
+        if (v > best) { best = v; bp = [x, y]; }
+      }
+      c[k] = bp;
+    };
+    const [LF, RF, RN, LN] = c;
+    // far corners are the uncertain ones (glare, net, players): search wide, two passes
+    // the right/far corner from the colour mask is reliable; the left/far one is often hidden by glare or the player
+    for (let round = 0; round < 3; round++) {
+      const ln = c[3], rn = c[2];
+      search(0, ln[0] + 2, ln[0] + 0.55 * (rn[0] - ln[0]), Math.max(box.y0, ln[1] - 0.35 * L), ln[1], 3);
+      search(0, c[0][0] - 4, c[0][0] + 4, c[0][1] - 4, c[0][1] + 4, 1);
+      c = refineCorners(rgba, W, H, c, 8).corners; // let the other three settle onto the lines
+    }
+    return refineCorners(rgba, W, H, c, 12).corners;
+  }
+
   function refineCorners(rgba, W, H, corners, maxShift) {
     maxShift = maxShift || 12;
     const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]);
@@ -765,6 +802,6 @@
     this.onEvent({ type: 'point', shotInfo, t, winner, reason, shots, duration: dur, bounces: bounces.length, crossings: r.crossings, start: r.start });
   };
 
-  const api = { sigDistance, refineCorners, colorMask, Engine, detectTable, homography, applyH, sideOf, surfaceY, tableFromCorners };
+  const api = { _outlineScore: outlineScore, _lineResponse: lineResponse, autoCorners, sigDistance, refineCorners, colorMask, Engine, detectTable, homography, applyH, sideOf, surfaceY, tableFromCorners };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PPEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
